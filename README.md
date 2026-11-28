@@ -14,7 +14,7 @@ A self-hosted catalog for discovering Internet Archive videos and audiobooks, in
 
 - Rootless Podman
 - `podman-compose` or `podman compose`
-- Host directory `/data/Media` with `TV`, `Movies`, and `Audiobooks` subdirectories
+- Host directory `/data/Media` with `Shows`, `Movies`, and `Audiobooks` subdirectories
 - Legacy host directory `/data/downloads` remains mounted for existing downloads
 - TCP port 8090 available (configurable)
 
@@ -31,7 +31,7 @@ Extract the project archive here, then prepare configuration:
 
 ```bash
 cp .env.example .env
-mkdir -p config /data/downloads /data/Media/TV /data/Media/Movies
+mkdir -p config /data/downloads /data/Media/Shows /data/Media/Movies /data/Media/Audiobooks
 chmod 700 config
 ```
 
@@ -97,7 +97,7 @@ archivestream/
 
 The Discover search also includes filters: language (English by default, or choose any language / a specific language), a subject/tag phrase, and an **Exclude video games** toggle enabled by default. These are applied together with the existing text search and Movies/TV category. The tag filter searches Internet Archive subject metadata; it is not a general full-text tag index. Use **Clear filters** to restore English plus the default video-game exclusion.
 
-When you open an item, choose **Movie → Movies** or **TV show → TV** before adding its files to the queue. All files from the same Internet Archive source record are grouped into one source folder under the selected category, for example `/data/Media/TV/Show Name [archive-id]/` or `/data/Media/Movies/Movie Title [archive-id]/`. The selection applies to every file queued from that item while its details are open. The **Library** tab scans both `/data/Media` and the legacy `/data/downloads` directory, so older files remain visible.
+When you open an item, choose **Movie → Movies** or **TV show → Shows** before adding its files to the queue. All files from the same Internet Archive source record are grouped into one source folder under the selected category, for example `/data/Media/Shows/Show Name [archive-id]/` or `/data/Media/Movies/Movie Title [archive-id]/`. The selection applies to every file queued from that item while its details are open. The **Library** tab scans both `/data/Media` and the legacy `/data/downloads` directory, so older files remain visible.
 
 ## Useful commands
 
@@ -124,10 +124,10 @@ The aria2 JSON-RPC listener is bound to loopback inside the application containe
 
 ### Container cannot write to the media folders
 
-The container runs as UID/GID 1000:1000 and needs write access to `/data/Media/TV`, `/data/Media/Movies`, and the legacy `/data/downloads` mount. Check permissions:
+The container runs as UID/GID 1000:1000 and needs write access to `/data/Media/Shows`, `/data/Media/Movies`, and the legacy `/data/downloads` mount. Check permissions:
 
 ```bash
-stat -c '%u:%g %A %n' /data/Media /data/Media/TV /data/Media/Movies /data/downloads config
+stat -c '%u:%g %A %n' /data/Media /data/Media/Shows /data/Media/Movies /data/downloads config
 ```
 
 ### Container cannot write to /downloads

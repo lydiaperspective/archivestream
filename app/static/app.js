@@ -63,7 +63,7 @@ async function showItem(id) {
         </div>
       </div>
       <div class="rights-note"><strong>Rights information:</strong> ${esc(item.rights)}. This is informational; listed public media files can be queued for download.</div>
-      <div class="download-category"><label for="media-type">Save this source as</label><select id="media-type"><option value="movie">Movie → Movies</option><option value="tv">TV show → TV</option>${kind === "audiobooks" ? '<option value="audiobook" selected>Audiobook → Audiobooks</option>' : ""}</select></div>
+      <div class="download-category"><label for="media-type">Save this source as</label><select id="media-type"><option value="movie">Movie → Movies</option><option value="tv">TV show → Shows</option>${kind === "audiobooks" ? '<option value="audiobook" selected>Audiobook → Audiobooks</option>' : ""}</select></div>
       <h3>Available ${kind === "audiobooks" ? "audiobook files" : "video files"}</h3><div class="file-list">${files}</div>`;
   } catch(e) { $("#detail-content").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }

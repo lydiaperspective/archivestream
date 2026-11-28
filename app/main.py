@@ -57,7 +57,7 @@ def db() -> sqlite3.Connection:
 def init_db() -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    (MEDIA_ROOT / "TV").mkdir(parents=True, exist_ok=True)
+    (MEDIA_ROOT / "Shows").mkdir(parents=True, exist_ok=True)
     (MEDIA_ROOT / "Movies").mkdir(parents=True, exist_ok=True)
     (MEDIA_ROOT / "Audiobooks").mkdir(parents=True, exist_ok=True)
     with db() as con:
@@ -74,7 +74,7 @@ def init_db() -> None:
 
 def item_download_dir(identifier: str, title: str, media_type: str) -> Path:
     """Return the source-record folder under the selected media category."""
-    category = {"tv": "TV", "audiobook": "Audiobooks"}.get(media_type, "Movies")
+    category = {"tv": "Shows", "audiobook": "Audiobooks"}.get(media_type, "Movies")
     folder_name = f"{clean_title(title, identifier)[:140]} [{identifier[:100]}]"
     return MEDIA_ROOT / category / folder_name
 
@@ -84,6 +84,7 @@ def downloaded_file(identifier: str, filename: str, title: str) -> bool:
     output_name = clean_title(Path(filename).name, identifier)
     candidates = (
         item_download_dir(identifier, title, "tv") / output_name,
+        MEDIA_ROOT / "TV" / f"{clean_title(title, identifier)[:140]} [{identifier[:100]}]" / output_name,
         item_download_dir(identifier, title, "movie") / output_name,
         item_download_dir(identifier, title, "audiobook") / output_name,
         DOWNLOAD_DIR / output_name,
@@ -334,7 +335,7 @@ def get_library():
         }
 
     items = []
-    # New downloads are stored under /media/TV or /media/Movies. Also scan
+    # New downloads are stored under /media/Shows, /media/Movies, or /media/Audiobooks. Also scan
     # the legacy /downloads mount so older downloads remain visible.
     for root, label in ((MEDIA_ROOT, ""), (DOWNLOAD_DIR, "Legacy downloads/")):
         try:
