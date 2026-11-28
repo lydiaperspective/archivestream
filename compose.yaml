@@ -1,0 +1,32 @@
+services:
+  archivestream:
+    build: .
+    container_name: archivestream
+    userns_mode: keep-id
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    ports:
+      - "${WEB_PORT:-8090}:8090"
+    environment:
+      APP_USERNAME: "${APP_USERNAME:-archive}"
+      APP_PASSWORD: "${APP_PASSWORD:?Set APP_PASSWORD in .env}"
+      ARIA2_RPC_SECRET: "${ARIA2_RPC_SECRET:?Set ARIA2_RPC_SECRET in .env}"
+      DOWNLOAD_DIR: /downloads
+      MEDIA_ROOT: /media
+      CONFIG_DIR: /config
+      TZ: "${TZ:-America/Moncton}"
+    volumes:
+      - /var/lydsrv/Config/archivestream:/config:Z
+      - /var/lydsrv/Storage/archivestream/downloads:/downloads:Z
+      - /var/lydsrv/Media:/media:z
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - archivestream
+
+networks:
+  archivestream:
+    name: archivestream

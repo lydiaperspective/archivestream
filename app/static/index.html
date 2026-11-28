@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101116">
+  <title>ArchiveStream</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#"><span class="brand-mark">A</span> Archive<span>Stream</span></a>
+    <nav>
+      <button class="nav-btn active" data-view="discover">Discover</button>
+      <button class="nav-btn" data-view="queue">Downloads <span id="queue-count" class="count">0</span></button>
+      <button class="nav-btn" data-view="library">Library <span id="library-count" class="count">0</span></button>
+    </nav>
+    <a class="archive-link" href="https://archive.org/" target="_blank" rel="noreferrer">Internet Archive ↗</a>
+  </header>
+
+  <main>
+    <section id="discover-view">
+      <section class="hero">
+        <div class="hero-copy">
+          <div class="eyebrow">A WORLD OF OPEN MEDIA</div>
+          <h1>Stories worth<br><span>preserving.</span></h1>
+          <p>Explore moving images from the Internet Archive. Find works with clear public-domain or Creative Commons rights and save them to your library.</p>
+          <a class="hero-link" href="#catalog">Explore the collection <span>↓</span></a>
+        </div>
+        <div class="hero-art">
+          <div class="poster-stack">
+            <div class="poster poster-one"><span>THE<br>GOLDEN<br>AGE</span></div>
+            <div class="poster poster-two"><span>ARCHIVE<br>OF<br>WONDER</span></div>
+            <div class="poster poster-three"><span>TIME<br>CAPSULE</span></div>
+          </div>
+          <div class="art-glow"></div>
+        </div>
+      </section>
+
+      <section id="catalog" class="catalog">
+        <div class="section-heading">
+          <div><div class="eyebrow">THE COLLECTION</div><h2>Find something to watch or listen to</h2></div>
+          <div class="kind-tabs">
+            <button class="kind active" data-kind="all">All video</button>
+            <button class="kind" data-kind="movies">Movies</button>
+            <button class="kind" data-kind="tv">TV &amp; series</button>
+            <button class="kind" data-kind="audiobooks">Audiobooks</button>
+          </div>
+        </div>
+        <form id="search-form" class="searchbar">
+          <span class="search-icon">⌕</span>
+          <input id="search-input" type="search" placeholder="Search titles, creators, subjects…" autocomplete="off">
+          <button type="submit">Search</button>
+        </form>
+        <div class="search-filters">
+          <label>Language
+            <select id="language-filter">
+              <option value="eng" selected>English</option>
+              <option value="any">Any language</option>
+              <option value="fre">French</option>
+              <option value="spa">Spanish</option>
+              <option value="ger">German</option>
+              <option value="ita">Italian</option>
+              <option value="jpn">Japanese</option>
+              <option value="por">Portuguese</option>
+              <option value="rus">Russian</option>
+              <option value="zho">Chinese</option>
+              <option value="ara">Arabic</option>
+              <option value="hin">Hindi</option>
+              <option value="kor">Korean</option>
+            </select>
+          </label>
+          <label class="tag-filter">Tag / subject
+            <input id="tag-filter" type="search" placeholder="e.g. animation, documentary…" autocomplete="off">
+          </label>
+          <label class="exclude-games"><input id="exclude-games" type="checkbox" checked> Exclude video games</label>
+          <button id="clear-filters" class="secondary-btn" type="button">Clear filters</button>
+        </div>
+        <div class="results-meta"><span id="result-label">Popular archive videos</span><span id="result-count"></span></div>
+        <div id="results" class="grid"></div>
+        <div class="more-wrap"><button id="load-more" class="secondary-btn hidden">Load more</button></div>
+      </section>
+    </section>
+
+    <section id="queue-view" class="queue-view hidden">
+      <div class="eyebrow">YOUR LIBRARY</div>
+      <h1>Download queue</h1>
+      <p class="muted">Items are saved to your shared <code>/data/downloads</code> directory.</p>
+      <div id="queue-list" class="queue-list"></div>
+    </section>
+
+    <section id="library-view" class="queue-view hidden">
+      <div class="eyebrow">YOUR COLLECTION</div>
+      <h1>Downloaded library</h1>
+      <p class="muted">Files currently present in your shared <code>/data/downloads</code> directory.</p>
+      <div class="library-toolbar">
+        <input id="library-search" type="search" placeholder="Filter downloaded files…" autocomplete="off">
+        <button id="library-refresh" class="secondary-btn">Refresh</button>
+      </div>
+      <div id="library-list" class="library-list"></div>
+    </section>
+  </main>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close></div>
+    <article class="detail-panel">
+      <button class="close-btn" data-close aria-label="Close">×</button>
+      <div id="detail-content"></div>
+    </article>
+  </div>
+  <div id="toast" class="toast"></div>
+  <footer><span>ArchiveStream</span><span>Metadata and media hosted by the Internet Archive.</span></footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>

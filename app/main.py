@@ -1,0 +1,484 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import secrets
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
+
+APP_USERNAME = os.getenv("APP_USERNAME", "archive")
+APP_PASSWORD = os.environ["APP_PASSWORD"]
+ARIA2_SECRET = os.environ["ARIA2_RPC_SECRET"]
+CONFIG_DIR = Path(os.getenv("CONFIG_DIR", "/config"))
+DOWNLOAD_DIR = Path(os.getenv("DOWNLOAD_DIR", "/downloads"))
+MEDIA_ROOT = Path(os.getenv("MEDIA_ROOT", "/media"))
+DB_PATH = CONFIG_DIR / "archivestream.sqlite3"
+STATIC_DIR = Path(__file__).parent / "static"
+IA_SEARCH = "https://archive.org/advancedsearch.php"
+IA_METADATA = "https://archive.org/metadata/"
+ARIA2_RPC = "http://127.0.0.1:6800/jsonrpc"
+
+VIDEO_EXTENSIONS = {
+    ".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov",
+    ".mpeg", ".mpg", ".ogv", ".wmv", ".3gp"
+}
+AUDIOBOOK_EXTENSIONS = {".mp3", ".m4a", ".m4b", ".ogg", ".opus", ".flac", ".wav", ".aac", ".wma"}
+
+# Video extensions that ArchiveStream will offer when Internet Archive lists
+# the file as public and downloadable. Rights metadata is displayed separately
+# and does not control technical file availability.
+CC_LICENSE_RE = re.compile(
+    r"creativecommons\.org/(licenses/(by|by-sa|by-nc|by-nc-sa|by-nd|by-nc-nd)/"
+    r"(1\.0|2\.0|2\.5|3\.0|4\.0)|publicdomain/zero/1\.0)",
+    re.I,
+)
+RIGHTS_TEXT_RE = re.compile(
+    r"\b(public domain|creative commons (attribution|zero)|cc0\b|"
+    r"cc by(?:-sa|-nc|-nd|-nc-sa|-nc-nd)?\b)\b",
+    re.I,
+)
+
+
+def db() -> sqlite3.Connection:
+    con = sqlite3.connect(DB_PATH)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def init_db() -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    (MEDIA_ROOT / "TV").mkdir(parents=True, exist_ok=True)
+    (MEDIA_ROOT / "Movies").mkdir(parents=True, exist_ok=True)
+    (MEDIA_ROOT / "Audiobooks").mkdir(parents=True, exist_ok=True)
+    with db() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS downloads (
+                gid TEXT PRIMARY KEY,
+                identifier TEXT NOT NULL,
+                title TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+
+def item_download_dir(identifier: str, title: str, media_type: str) -> Path:
+    """Return the source-record folder under the selected media category."""
+    category = {"tv": "TV", "audiobook": "Audiobooks"}.get(media_type, "Movies")
+    folder_name = f"{clean_title(title, identifier)[:140]} [{identifier[:100]}]"
+    return MEDIA_ROOT / category / folder_name
+
+
+def downloaded_file(identifier: str, filename: str, title: str) -> bool:
+    """Check both category folders and the legacy downloads location."""
+    output_name = clean_title(Path(filename).name, identifier)
+    candidates = (
+        item_download_dir(identifier, title, "tv") / output_name,
+        item_download_dir(identifier, title, "movie") / output_name,
+        item_download_dir(identifier, title, "audiobook") / output_name,
+        DOWNLOAD_DIR / output_name,
+        DOWNLOAD_DIR / f"{clean_title(title, identifier)} [{identifier[:100]}]" / output_name,
+    )
+    try:
+        return any(path.is_file() and path.stat().st_size > 0 for path in candidates)
+    except OSError:
+        return False
+
+
+def rights_allowed(metadata: dict[str, Any]) -> tuple[bool, str]:
+    rights = str(metadata.get("rights") or "").strip()
+    license_url = str(metadata.get("licenseurl") or metadata.get("license_url") or "").strip()
+    if CC_LICENSE_RE.search(license_url):
+        return True, license_url
+    if RIGHTS_TEXT_RE.search(rights):
+        return True, rights
+    return False, rights or license_url or "No clear public-domain or Creative Commons statement"
+
+
+def clean_title(value: str, fallback: str = "archive-video") -> str:
+    value = re.sub(r"[^\w .()-]+", "_", value, flags=re.UNICODE).strip(" ._")
+    value = re.sub(r"\s+", " ", value)
+    return (value[:140] or fallback)
+
+
+def aria2(method: str, params: list[Any] | None = None) -> Any:
+    payload = {
+        "jsonrpc": "2.0",
+        "id": "archivestream",
+        "method": f"aria2.{method}",
+        "params": [f"token:{ARIA2_SECRET}", *(params or [])],
+    }
+    try:
+        response = httpx.post(ARIA2_RPC, json=payload, timeout=8)
+        response.raise_for_status()
+        data = response.json()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Download engine unavailable: {exc}")
+    if "error" in data:
+        raise HTTPException(status_code=400, detail=data["error"].get("message", "aria2 error"))
+    return data.get("result")
+
+
+def basic_auth_middleware(app):
+    class BasicAuthMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request: Request, call_next):
+            auth = request.headers.get("authorization", "")
+            try:
+                scheme, encoded = auth.split(" ", 1)
+                import base64
+                username, password = base64.b64decode(encoded).decode().split(":", 1)
+                valid = (
+                    scheme.lower() == "basic"
+                    and secrets.compare_digest(username, APP_USERNAME)
+                    and secrets.compare_digest(password, APP_PASSWORD)
+                )
+            except Exception:
+                valid = False
+            if not valid:
+                return JSONResponse(
+                    {"detail": "Authentication required"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": 'Basic realm="ArchiveStream"'},
+                )
+            return await call_next(request)
+    app.add_middleware(BasicAuthMiddleware)
+
+
+app = FastAPI(title="ArchiveStream", version="1.0.0")
+basic_auth_middleware(app)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.on_event("startup")
+def startup() -> None:
+    init_db()
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+def ia_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        headers={"User-Agent": "ArchiveStream/1.0 (self-hosted media catalog)"},
+        timeout=25,
+        follow_redirects=True,
+    )
+
+
+@app.get("/api/search")
+async def search(
+    q: str = "",
+    kind: str = "all",
+    page: int = 1,
+    language: str = "eng",
+    tag: str = "",
+    exclude_games: bool = True,
+):
+    q = q.strip()[:160]
+    tag = tag.strip()[:100]
+    if page < 1 or page > 1000:
+        raise HTTPException(400, "Invalid page")
+
+    # Internet Archive language metadata commonly uses ISO-639-2 codes.
+    allowed_languages = {"any", "eng", "fre", "spa", "ger", "ita", "jpn", "por", "rus", "zho", "ara", "hin", "kor"}
+    language = language.lower()
+    if language not in allowed_languages:
+        raise HTTPException(400, "Unsupported language filter")
+
+    query = "mediatype:audio" if kind == "audiobooks" else "mediatype:movies"
+    if kind == "audiobooks":
+        query += ' AND (collection:audio_bookspoetry OR collection:librivoxaudio OR subject:audiobook)'
+    elif kind == "tv":
+        query += ' AND (subject:"Television" OR subject:"TV" OR title:series)'
+    elif kind == "movies":
+        query += ' AND NOT (subject:"Television" OR subject:"TV")'
+    elif kind not in {"all", "audiobooks"}:
+        raise HTTPException(400, "Invalid media category")
+
+    if language != "any":
+        query += f" AND language:{language}"
+    if exclude_games:
+        query += ' AND NOT (subject:"video games" OR subject:"computer games" OR subject:"games")'
+    if tag:
+        # Treat tags as literal subject phrases, not arbitrary query syntax.
+        safe_tag = re.sub(r'[\\"*?{}\[\]^~]', " ", tag)
+        safe_tag = re.sub(r"\s+", " ", safe_tag).strip()
+        if safe_tag:
+            query += f' AND subject:"{safe_tag}"'
+    if q:
+        # Quote and escape user text before placing it in the IA query language.
+        term = q.replace("\\", " ").replace('"', " ")
+        query += f' AND (title:"{term}" OR description:"{term}" OR creator:"{term}")'
+
+    fields = [
+        "identifier", "title", "description", "year", "date", "creator",
+        "subject", "collection", "downloads", "rights", "licenseurl", "language"
+    ]
+    params = {
+        "q": query,
+        "fl[]": fields,
+        "rows": 36,
+        "page": page,
+        "output": "json",
+        "sort[]": "downloads desc",
+    }
+    async with ia_client() as client:
+        try:
+            response = await client.get(IA_SEARCH, params=params)
+            response.raise_for_status()
+            data = response.json()
+        except Exception as exc:
+            raise HTTPException(502, f"Internet Archive search failed: {exc}")
+    docs = data.get("response", {}).get("docs", [])
+    results = []
+    for doc in docs:
+        identifier = str(doc.get("identifier", ""))
+        if not identifier:
+            continue
+        results.append({
+            "identifier": identifier,
+            "title": doc.get("title") or identifier,
+            "description": doc.get("description") or "",
+            "year": doc.get("year") or doc.get("date") or "",
+            "creator": doc.get("creator") or "",
+            "downloads": doc.get("downloads"),
+            "language": doc.get("language") or "",
+            "subject": doc.get("subject") or [],
+            "image": f"https://archive.org/services/img/{quote(identifier, safe='')}",
+            "details": f"https://archive.org/details/{quote(identifier, safe='')}",
+            "download_allowed": True,
+            "rights_summary": "File availability is checked when you open the item",
+        })
+    return {
+        "page": page,
+        "total": data.get("response", {}).get("numFound", 0),
+        "results": results,
+    }
+
+
+@app.get("/api/item/{identifier}")
+async def item_details(identifier: str, kind: str = "all"):
+    if kind not in {"all", "movies", "tv", "audiobooks"}:
+        raise HTTPException(400, "Invalid media category")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,200}", identifier):
+        raise HTTPException(400, "Invalid Internet Archive identifier")
+    async with ia_client() as client:
+        try:
+            response = await client.get(IA_METADATA + quote(identifier, safe=""))
+            response.raise_for_status()
+            data = response.json()
+        except Exception as exc:
+            raise HTTPException(502, f"Could not retrieve item metadata: {exc}")
+    metadata = data.get("metadata") or {}
+    rights_reason = str(metadata.get("rights") or metadata.get("licenseurl") or metadata.get("license_url") or "No rights statement supplied")
+    item_title = str(metadata.get("title") or identifier)
+    extensions = AUDIOBOOK_EXTENSIONS if kind == "audiobooks" else VIDEO_EXTENSIONS
+    files = []
+    for f in data.get("files", []):
+        name = str(f.get("name") or "")
+        if Path(name).suffix.lower() not in extensions:
+            continue
+        if f.get("private") == "true" or f.get("source") == "metadata":
+            continue
+        size = f.get("size")
+        try:
+            size_bytes = int(size) if size else None
+        except (TypeError, ValueError):
+            size_bytes = None
+        files.append({
+            "name": name,
+            "size": size_bytes,
+            "format": f.get("format") or Path(name).suffix.upper().lstrip("."),
+            "downloaded": downloaded_file(identifier, name, item_title),
+            "download_url": f"https://archive.org/download/{quote(identifier, safe='')}/{quote(name, safe='')}",
+        })
+    return {
+        "identifier": identifier,
+        "title": item_title,
+        "description": metadata.get("description") or "",
+        "year": metadata.get("year") or metadata.get("date") or "",
+        "creator": metadata.get("creator") or "",
+        "subject": metadata.get("subject") or [],
+        "image": f"https://archive.org/services/img/{quote(identifier, safe='')}",
+        "details": f"https://archive.org/details/{quote(identifier, safe='')}",
+        "rights": rights_reason,
+        "download_allowed": bool(files),
+        "files": files,
+    }
+
+
+@app.get("/api/library")
+def get_library():
+    """List files currently present in the downloads directory."""
+    known = {}
+    with db() as con:
+        rows = con.execute(
+            "SELECT identifier, title, filename FROM downloads"
+        ).fetchall()
+    for row in rows:
+        known[row["filename"]] = {
+            "identifier": row["identifier"],
+            "title": row["title"],
+        }
+
+    items = []
+    # New downloads are stored under /media/TV or /media/Movies. Also scan
+    # the legacy /downloads mount so older downloads remain visible.
+    for root, label in ((MEDIA_ROOT, ""), (DOWNLOAD_DIR, "Legacy downloads/")):
+        try:
+            if not root.exists():
+                continue
+            for path in root.rglob("*"):
+                try:
+                    if not path.is_file() or path.is_symlink():
+                        continue
+                    if path.suffix.lower() not in VIDEO_EXTENSIONS | AUDIOBOOK_EXTENSIONS:
+                        continue
+                    stat = path.stat()
+                    if stat.st_size <= 0:
+                        continue
+                    relative = label + path.relative_to(root).as_posix()
+                    match = known.get(path.name, {})
+                    items.append({
+                        "filename": path.name,
+                        "path": relative,
+                        "title": match.get("title") or path.stem,
+                        "identifier": match.get("identifier") or "",
+                        "size": stat.st_size,
+                        "modified": int(stat.st_mtime),
+                    })
+                except OSError:
+                    continue
+        except OSError as exc:
+            raise HTTPException(500, f"Could not scan media library at {root}: {exc}")
+    items.sort(key=lambda item: item["modified"], reverse=True)
+    return {"items": items, "total": len(items)}
+
+
+@app.post("/api/queue")
+async def queue_download(request: Request):
+    body = await request.json()
+    identifier = str(body.get("identifier", ""))
+    filename = str(body.get("filename", ""))
+    media_type = str(body.get("media_type", "")).lower()
+    if media_type not in {"tv", "movie", "audiobook"}:
+        raise HTTPException(400, "Choose whether this item is a TV show, movie, or audiobook")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,200}", identifier):
+        raise HTTPException(400, "Invalid identifier")
+    if not filename or len(filename) > 500 or "/" in filename or "\\" in filename or filename in {".", ".."}:
+        raise HTTPException(400, "Invalid filename")
+
+    # Re-fetch metadata server-side and verify the requested file is still listed
+    # as a supported public media file. Rights metadata is informational, not an availability gate.
+    async with ia_client() as client:
+        try:
+            response = await client.get(IA_METADATA + quote(identifier, safe=""))
+            response.raise_for_status()
+            data = response.json()
+        except Exception as exc:
+            raise HTTPException(502, f"Could not verify archive item: {exc}")
+    metadata = data.get("metadata") or {}
+
+    allowed_extensions = AUDIOBOOK_EXTENSIONS if media_type == "audiobook" else VIDEO_EXTENSIONS
+    match = next(
+        (f for f in data.get("files", [])
+         if f.get("name") == filename
+         and Path(filename).suffix.lower() in allowed_extensions
+         and f.get("private") != "true"
+         and f.get("source") != "metadata"),
+        None,
+    )
+    if not match:
+        raise HTTPException(404, "That media file is not available for download")
+    url = f"https://archive.org/download/{quote(identifier, safe='')}/{quote(filename, safe='')}"
+    title = str(metadata.get("title") or identifier)
+    out_name = clean_title(Path(filename).name, identifier)
+    target_dir = item_download_dir(identifier, title, media_type)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    gid = aria2("addUri", [[url], {
+        "dir": str(target_dir),
+        "out": out_name,
+        "continue": "true",
+        "auto-file-renaming": "true",
+        "allow-overwrite": "false",
+    }])
+    with db() as con:
+        con.execute(
+            "INSERT OR REPLACE INTO downloads(gid, identifier, title, filename) VALUES(?,?,?,?)",
+            (gid, identifier, title, out_name),
+        )
+    return {"gid": gid, "message": "Added to download queue"}
+
+
+@app.get("/api/queue")
+def get_queue():
+    active = aria2("tellActive", [[
+        "gid", "status", "totalLength", "completedLength", "downloadSpeed",
+        "errorMessage", "files"
+    ]])
+    waiting = aria2("tellWaiting", [0, 1000, [
+        "gid", "status", "totalLength", "completedLength", "downloadSpeed",
+        "errorMessage", "files"
+    ]])
+    stopped = aria2("tellStopped", [0, 1000, [
+        "gid", "status", "totalLength", "completedLength", "downloadSpeed",
+        "errorMessage", "files"
+    ]])
+    items = []
+    for task in (active or []) + (waiting or []) + (stopped or []):
+        with db() as con:
+            row = con.execute("SELECT * FROM downloads WHERE gid=?", (task["gid"],)).fetchone()
+        files = task.get("files") or []
+        path = files[0].get("path", "") if files else ""
+        total = int(task.get("totalLength") or 0)
+        done = int(task.get("completedLength") or 0)
+        items.append({
+            "gid": task["gid"],
+            "title": row["title"] if row else Path(path).name or "Archive download",
+            "filename": row["filename"] if row else Path(path).name,
+            "status": task.get("status"),
+            "total": total,
+            "completed": done,
+            "progress": round(done * 100 / total, 1) if total else 0,
+            "speed": int(task.get("downloadSpeed") or 0),
+            "error": task.get("errorMessage") or "",
+        })
+    return {"items": items}
+
+
+@app.post("/api/queue/{gid}/pause")
+def pause(gid: str):
+    return {"result": aria2("pause", [gid])}
+
+
+@app.post("/api/queue/{gid}/resume")
+def resume(gid: str):
+    return {"result": aria2("unpause", [gid])}
+
+
+@app.delete("/api/queue/{gid}")
+def remove(gid: str):
+    try:
+        result = aria2("remove", [gid])
+    except HTTPException:
+        result = aria2("removeDownloadResult", [gid])
+    with db() as con:
+        con.execute("DELETE FROM downloads WHERE gid=?", (gid,))
+    return {"result": result}
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "service": "ArchiveStream"}
