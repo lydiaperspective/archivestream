@@ -8,7 +8,7 @@ A self-hosted catalog for discovering Internet Archive videos and audiobooks, in
 - Audiobook search includes Internet Archive's audiobook collections and records labeled with audiobook subjects.
 - The app re-fetches an item's metadata on the server before queueing a file and verifies that the exact filename is still listed, is not marked private, and has a supported, non-executable file extension.
 - Rights metadata is displayed as information only; missing or unrecognized rights metadata does not disable a listed file.
-- Supported formats include common video (MP4, MKV, WebM, AVI, MOV), audio (MP3, M4A, M4B, FLAC, WAV, OGG), documents and ebooks (PDF, EPUB, MOBI, DOCX, XLSX, PPTX, TXT), images, subtitles, comic archives (CBZ/CBR), and compressed archives (ZIP, 7Z, TAR, GZ). Executables and installer packages are not offered.
+- Supported formats include common video (MP4, MKV, WebM, AVI, MOV), audio (MP3, M4A, M4B, FLAC, WAV, OGG), documents and ebooks (PDF, EPUB, MOBI, DOCX, XLSX, PPTX, TXT), images, subtitles, comic archives (CBZ/CBR), and compressed archives (ZIP, 7Z, TAR, GZ), and disk images (ISO, IMG). Executables and installer packages are not offered.
 - A file may still fail at the download host if Internet Archive restricts access or the item changes after it is listed. Check the original item record and applicable rights before downloading or reusing content.
 
 ## Requirements
