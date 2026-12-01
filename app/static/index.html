@@ -14,6 +14,7 @@
       <button class="nav-btn active" data-view="discover">Discover</button>
       <button class="nav-btn" data-view="queue">Downloads <span id="queue-count" class="count">0</span></button>
       <button class="nav-btn" data-view="library">Library <span id="library-count" class="count">0</span></button>
+      <button class="nav-btn" data-view="settings">Settings</button>
     </nav>
     <a class="archive-link" href="https://archive.org/" target="_blank" rel="noreferrer">Internet Archive ↗</a>
   </header>
@@ -85,14 +86,32 @@
     <section id="queue-view" class="queue-view hidden">
       <div class="eyebrow">YOUR LIBRARY</div>
       <h1>Download queue</h1>
-      <p class="muted">Items are saved to your shared <code>/data/downloads</code> directory.</p>
+      <p class="muted">Items are saved to your selected media category folder.</p>
       <div id="queue-list" class="queue-list"></div>
+    </section>
+
+    <section id="settings-view" class="queue-view hidden">
+      <div class="eyebrow">ACCOUNT CONNECTION</div>
+      <h1>Settings</h1>
+      <p class="muted">Connect your own Internet Archive account for items your account is allowed to access.</p>
+      <div class="settings-panel">
+        <h2>Internet Archive session</h2>
+        <p id="ia-session-status" class="muted">Checking connection…</p>
+        <label class="cookie-upload-label" for="ia-cookie-file">Import browser-exported Netscape cookie file</label>
+        <input id="ia-cookie-file" type="file" accept=".txt,.cookies,text/plain">
+        <div class="settings-actions">
+          <button id="ia-cookie-import" class="primary-btn" type="button">Import session</button>
+          <button id="ia-cookie-remove" class="secondary-btn" type="button">Remove session</button>
+        </div>
+        <p class="settings-note">Only the two Internet Archive login cookies are retained. They are encrypted in the app configuration directory and are never shown in the interface or logs. Use HTTPS when accessing ArchiveStream over a network. Session cookies can expire; import a fresh export if access stops working.</p>
+        <p class="settings-note">This uses your own account session and does not bypass borrowing limits, item restrictions, or other Internet Archive access controls.</p>
+      </div>
     </section>
 
     <section id="library-view" class="queue-view hidden">
       <div class="eyebrow">YOUR COLLECTION</div>
       <h1>Downloaded library</h1>
-      <p class="muted">Files currently present in your shared <code>/data/downloads</code> directory.</p>
+      <p class="muted">Files currently present in your media folders and legacy downloads directory.</p>
       <div class="library-toolbar">
         <input id="library-search" type="search" placeholder="Filter downloaded files…" autocomplete="off">
         <button id="library-refresh" class="secondary-btn">Refresh</button>
