@@ -66,6 +66,7 @@ def init_db() -> None:
     (MEDIA_ROOT / "Shows").mkdir(parents=True, exist_ok=True)
     (MEDIA_ROOT / "Movies").mkdir(parents=True, exist_ok=True)
     (MEDIA_ROOT / "Audiobooks").mkdir(parents=True, exist_ok=True)
+    (MEDIA_ROOT / "Files").mkdir(parents=True, exist_ok=True)
     with db() as con:
         con.execute("""
             CREATE TABLE IF NOT EXISTS downloads (
@@ -195,7 +196,7 @@ async def authenticated_archive_download(gid: str, url: str, target: Path, cooki
 
 def item_download_dir(identifier: str, title: str, media_type: str) -> Path:
     """Return the source-record folder under the selected media category."""
-    category = {"tv": "Shows", "audiobook": "Audiobooks"}.get(media_type, "Movies")
+    category = {"tv": "Shows", "audiobook": "Audiobooks", "files": "Files"}.get(media_type, "Movies")
     folder_name = f"{clean_title(title, identifier)[:140]} [{identifier[:100]}]"
     return MEDIA_ROOT / category / folder_name
 
@@ -496,8 +497,8 @@ async def queue_download(request: Request):
     identifier = str(body.get("identifier", ""))
     filename = str(body.get("filename", ""))
     media_type = str(body.get("media_type", "")).lower()
-    if media_type not in {"tv", "movie", "audiobook"}:
-        raise HTTPException(400, "Choose whether this item is a TV show, movie, or audiobook")
+    if media_type not in {"tv", "movie", "audiobook", "files"}:
+        raise HTTPException(400, "Choose a destination category for this item")
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,200}", identifier):
         raise HTTPException(400, "Invalid identifier")
     if not filename or len(filename) > 500 or "/" in filename or "\\" in filename or filename in {".", ".."}:
