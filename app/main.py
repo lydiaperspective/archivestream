@@ -302,11 +302,13 @@ def index():
 
 
 def ia_client(authenticated: bool = False) -> httpx.AsyncClient:
+    headers = {"User-Agent": "ArchiveStream/1.0 (self-hosted media catalog)"}
+    if authenticated:
+        headers["Cookie"] = "; ".join(f"{key}={value}" for key, value in get_ia_cookies().items())
     return httpx.AsyncClient(
-        headers={"User-Agent": "ArchiveStream/1.0 (self-hosted media catalog)"},
-        cookies=get_ia_cookies() if authenticated else {},
+        headers=headers,
         timeout=25,
-        follow_redirects=True,
+        follow_redirects=not authenticated,
     )
 
 
