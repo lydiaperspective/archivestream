@@ -15,7 +15,7 @@ A self-hosted catalog for discovering Internet Archive videos and audiobooks, in
 
 - Rootless Podman
 - `podman-compose` or `podman compose`
-- Host directory `/data/Media` with `Shows`, `Movies`, and `Audiobooks` subdirectories
+- Host directory `/data/Media` with `Shows`, `Movies`, `Audiobooks`, and `Files` subdirectories
 - Legacy host directory `/data/downloads` remains mounted for existing downloads
 - TCP port 8090 available (configurable)
 
@@ -32,7 +32,7 @@ Extract the project archive here, then prepare configuration:
 
 ```bash
 cp .env.example .env
-mkdir -p config /data/downloads /data/Media/Shows /data/Media/Movies /data/Media/Audiobooks
+mkdir -p config /data/downloads /data/Media/Shows /data/Media/Movies /data/Media/Audiobooks /data/Media/Files
 chmod 700 config
 ```
 
@@ -131,7 +131,7 @@ The aria2 JSON-RPC listener is bound to loopback inside the application containe
 
 ### Container cannot write to the media folders
 
-The container runs as UID/GID 1000:1000 and needs write access to `/data/Media/Shows`, `/data/Media/Movies`, and the legacy `/data/downloads` mount. Check permissions:
+The container runs as UID/GID 1000:1000 and needs write access to `/data/Media/Shows`, `/data/Media/Movies`, `/data/Media/Audiobooks`, `/data/Media/Files`, and the legacy `/data/downloads` mount. Check permissions:
 
 ```bash
 stat -c '%u:%g %A %n' /data/Media /data/Media/Shows /data/Media/Movies /data/downloads config
