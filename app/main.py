@@ -368,7 +368,9 @@ async def search(
             "Flash Video", "AVI", "WebM", "Ogg Video", "3GP", "MPEG Audio",
             "MP3", "MP2", "AAC", "M4A", "FLAC", "WAVE", "WAV", "Ogg Vorbis",
             "Opus", "Apple Lossless", "WMA", "AIFF", "JPEG", "JPG", "PNG",
-            "GIF", "TIFF", "BMP", "WebP", "JP2", "JPEG 2000"
+            "GIF", "TIFF", "BMP", "WebP", "JP2", "JPEG 2000",
+            "Portable Network Graphics", "PNG image", "JPEG image",
+            "Joint Photographic Experts Group"
         )
         for media_format in media_formats:
             query += f' AND NOT format:"{media_format}"'
