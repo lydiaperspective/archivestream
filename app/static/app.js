@@ -27,14 +27,15 @@ function card(item) {
 async function search(reset=true) {
   if (busy) return; busy = true;
   if (reset) { page=1; $("#results").innerHTML=""; }
-  const categoryLabel = kind === "audiobooks" ? "audiobooks" : "archive videos";
+  const nonMediaOnly = $("#non-media-only").checked;
+  const categoryLabel = nonMediaOnly ? "non-media files" : (kind === "audiobooks" ? "audiobooks" : "archive videos");
   $("#result-label").textContent = currentQuery ? `Results for “${currentQuery}”` : `Popular ${categoryLabel}`;
   $("#load-more").classList.add("hidden");
   try {
     const language = $("#language-filter").value;
     const tag = $("#tag-filter").value.trim();
     const excludeGames = $("#exclude-games").checked;
-    const params = new URLSearchParams({q: currentQuery, kind, page, language, tag, exclude_games: String(excludeGames)});
+    const params = new URLSearchParams({q: currentQuery, kind, page, language, tag, exclude_games: String(excludeGames), non_media_only: String(nonMediaOnly)});
     const data = await api(`/api/search?${params.toString()}`);
     total = data.total || 0;
     $("#results").insertAdjacentHTML("beforeend", data.results.map(card).join(""));
@@ -48,7 +49,8 @@ async function showItem(id) {
   $("#modal").classList.remove("hidden");
   $("#detail-content").innerHTML = `<div class="empty">Loading item details…</div>`;
   try {
-    const item = await api(`/api/item/${encodeURIComponent(id)}?kind=${encodeURIComponent(kind)}`);
+    const nonMediaOnly = $("#non-media-only").checked;
+    const item = await api(`/api/item/${encodeURIComponent(id)}?kind=${encodeURIComponent(kind)}&non_media_only=${nonMediaOnly}`);
     const files = item.files.length ? item.files.map(f => `
       <div class="file-row"><div><strong>${f.downloaded ? '<span class="download-check" title="Already downloaded">✓</span> ' : ''}${esc(f.name)}</strong><small>${esc(f.format)} · ${f.size ? (f.size/1073741824).toFixed(2)+' GB' : 'Size unavailable'}${f.downloaded ? ' · Downloaded' : ''}</small></div>
       ${f.downloaded ? '<span class="downloaded-label">✓ Downloaded</span>' : `<button class="primary-btn add-file" data-name="${esc(f.name)}" data-id="${esc(id)}">Add to queue</button>`}
@@ -163,7 +165,7 @@ document.querySelectorAll(".kind").forEach(b=>b.addEventListener("click",()=>{
   kind=b.dataset.kind; document.querySelectorAll(".kind").forEach(x=>x.classList.toggle("active",x===b)); search();
 }));
 $("#search-form").addEventListener("submit",e=>{e.preventDefault();currentQuery=$("#search-input").value.trim();search();});
-["#language-filter", "#tag-filter", "#exclude-games"].forEach(selector => {
+["#language-filter", "#tag-filter", "#exclude-games", "#non-media-only"].forEach(selector => {
   const control = $(selector);
   control.addEventListener(control.tagName === "INPUT" && control.type === "search" ? "change" : "change", () => search());
 });
@@ -172,6 +174,7 @@ $("#clear-filters").addEventListener("click", () => {
   $("#language-filter").value = "eng";
   $("#tag-filter").value = "";
   $("#exclude-games").checked = true;
+  $("#non-media-only").checked = false;
   search();
 });
 $("#load-more").addEventListener("click",()=>{page++;search(false);});
