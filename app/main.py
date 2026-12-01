@@ -330,6 +330,7 @@ async def search(
     tag: str = "",
     exclude_games: bool = True,
     non_media_only: bool = False,
+    exclude_media_files: bool = False,
 ):
     q = q.strip()[:160]
     tag = tag.strip()[:100]
@@ -359,6 +360,18 @@ async def search(
         query += f" AND language:{language}"
     if exclude_games:
         query += ' AND NOT (subject:"video games" OR subject:"computer games" OR subject:"games")'
+    if exclude_media_files:
+        # Internet Archive indexes file/media types in the format field. Exclude
+        # common audio, video, and image formats from the item search results.
+        media_formats = (
+            "MPEG4", "Matroska", "MPEG2", "MPEG1", "QuickTime", "Windows Media",
+            "Flash Video", "AVI", "WebM", "Ogg Video", "3GP", "MPEG Audio",
+            "MP3", "MP2", "AAC", "M4A", "FLAC", "WAVE", "WAV", "Ogg Vorbis",
+            "Opus", "Apple Lossless", "WMA", "AIFF", "JPEG", "JPG", "PNG",
+            "GIF", "TIFF", "BMP", "WebP", "JP2", "JPEG 2000"
+        )
+        for media_format in media_formats:
+            query += f' AND NOT format:"{media_format}"'
     if tag:
         # Treat tags as literal subject phrases, not arbitrary query syntax.
         safe_tag = re.sub(r'[\\"*?{}\[\]^~]', " ", tag)
