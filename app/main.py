@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import sqlite3
 import secrets
+import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urljoin, urlparse
+
+from cryptography.fernet import Fernet, InvalidToken
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -27,11 +31,13 @@ IA_SEARCH = "https://archive.org/advancedsearch.php"
 IA_METADATA = "https://archive.org/metadata/"
 ARIA2_RPC = "http://127.0.0.1:6800/jsonrpc"
 
-VIDEO_EXTENSIONS = {
-    ".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov",
-    ".mpeg", ".mpg", ".ogv", ".wmv", ".3gp"
-}
-AUDIOBOOK_EXTENSIONS = {".mp3", ".m4a", ".m4b", ".ogg", ".opus", ".flac", ".wav", ".aac", ".wma"}
+VIDEO_EXTENSIONS = {".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".mpeg", ".mpg", ".ogv", ".wmv", ".3gp", ".ts", ".m2ts", ".mts", ".vob", ".flv"}
+AUDIOBOOK_EXTENSIONS = {".mp3", ".m4a", ".m4b", ".ogg", ".opus", ".flac", ".wav", ".aac", ".wma", ".aiff", ".alac", ".ape"}
+DOCUMENT_EXTENSIONS = {".pdf", ".epub", ".mobi", ".azw", ".azw3", ".djvu", ".txt", ".rtf", ".doc", ".docx", ".odt", ".cbz", ".cbr"}
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".tif", ".tiff", ".bmp"}
+ARCHIVE_EXTENSIONS = {".zip", ".7z", ".tar", ".gz", ".bz2", ".xz"}
+SUPPORTED_EXTENSIONS = VIDEO_EXTENSIONS | AUDIOBOOK_EXTENSIONS | DOCUMENT_EXTENSIONS | IMAGE_EXTENSIONS | ARCHIVE_EXTENSIONS
+MANAGED_TASKS: dict[str, asyncio.Task] = {}
 
 # Video extensions that ArchiveStream will offer when Internet Archive lists
 # the file as public and downloadable. Rights metadata is displayed separately
@@ -70,6 +76,121 @@ def init_db() -> None:
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        con.execute("""CREATE TABLE IF NOT EXISTS ia_session (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            encrypted_cookies BLOB NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""")
+        con.execute("""CREATE TABLE IF NOT EXISTS managed_downloads (
+            gid TEXT PRIMARY KEY, identifier TEXT NOT NULL, title TEXT NOT NULL,
+            filename TEXT NOT NULL, target_path TEXT NOT NULL, status TEXT NOT NULL,
+            total INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0,
+            error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""")
+
+
+def cookie_cipher() -> Fernet:
+    key_path = CONFIG_DIR / "ia-cookie.key"
+    if not key_path.exists():
+        key_path.write_bytes(Fernet.generate_key())
+        try:
+            key_path.chmod(0o600)
+        except OSError:
+            pass
+    try:
+        return Fernet(key_path.read_bytes())
+    except (ValueError, OSError):
+        raise HTTPException(500, "Internet Archive session encryption key is unavailable")
+
+
+def get_ia_cookies() -> dict[str, str]:
+    with db() as con:
+        row = con.execute("SELECT encrypted_cookies FROM ia_session WHERE id=1").fetchone()
+    if not row:
+        return {}
+    try:
+        values = json.loads(cookie_cipher().decrypt(row["encrypted_cookies"]).decode("utf-8"))
+        return {key: values[key] for key in ("logged-in-user", "logged-in-sig")}
+    except (InvalidToken, ValueError, KeyError, TypeError):
+        raise HTTPException(500, "Stored Internet Archive session could not be decrypted")
+
+
+def parse_netscape_cookies(contents: str) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for raw in contents.splitlines():
+        line = raw.strip()
+        if not line or (line.startswith("#") and not line.startswith("#HttpOnly_")):
+            continue
+        if line.startswith("#HttpOnly_"):
+            line = line[len("#HttpOnly_"):]
+        parts = line.split("\\t")
+        if len(parts) != 7:
+            continue
+        domain, _subdomains, path, secure, expiry, name, value = parts
+        if domain.lstrip(".").lower() != "archive.org" or path != "/" or secure.upper() != "TRUE":
+            continue
+        if name not in {"logged-in-user", "logged-in-sig"} or not value:
+            continue
+        try:
+            expires = int(expiry)
+        except ValueError:
+            continue
+        if expires and expires <= int(time.time()):
+            continue
+        found[name] = value
+    if set(found) != {"logged-in-user", "logged-in-sig"}:
+        raise HTTPException(400, "Cookie file must contain unexpired secure logged-in-user and logged-in-sig cookies for archive.org")
+    return found
+
+
+async def authenticated_archive_download(gid: str, url: str, target: Path, cookies: dict[str, str]) -> None:
+    cookie_header = "; ".join(f"{k}={v}" for k, v in cookies.items())
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30, read=None, write=30, pool=30), follow_redirects=False) as client:
+            current = url
+            response = None
+            for _ in range(10):
+                parsed = urlparse(current)
+                if parsed.scheme != "https" or not parsed.hostname:
+                    raise RuntimeError("Internet Archive redirected to an unsafe URL")
+                headers = {"User-Agent": "ArchiveStream/1.0"}
+                if parsed.hostname == "archive.org" or parsed.hostname.endswith(".archive.org"):
+                    headers["Cookie"] = cookie_header
+                response = await client.send(client.build_request("GET", current, headers=headers), stream=True)
+                if response.status_code in {301, 302, 303, 307, 308}:
+                    location = response.headers.get("location")
+                    await response.aclose()
+                    if not location:
+                        raise RuntimeError("Download redirect did not include a destination")
+                    current = urljoin(current, location)
+                    continue
+                response.raise_for_status()
+                break
+            else:
+                raise RuntimeError("Too many redirects while downloading")
+            total = int(response.headers.get("content-length") or 0)
+            with db() as con:
+                con.execute("UPDATE managed_downloads SET total=?, status='downloading' WHERE gid=?", (total, gid))
+            completed = 0
+            with target.open("wb") as output:
+                async for chunk in response.aiter_bytes(1024 * 1024):
+                    if chunk:
+                        output.write(chunk)
+                        completed += len(chunk)
+                        with db() as con:
+                            con.execute("UPDATE managed_downloads SET completed=? WHERE gid=?", (completed, gid))
+            await response.aclose()
+        with db() as con:
+            con.execute("UPDATE managed_downloads SET status='complete', total=?, completed=?, error='' WHERE gid=?", (completed, completed, gid))
+    except asyncio.CancelledError:
+        target.unlink(missing_ok=True)
+        raise
+    except Exception as exc:
+        with db() as con:
+            con.execute("UPDATE managed_downloads SET status='error', error=? WHERE gid=?", (str(exc)[:500], gid))
+    finally:
+        MANAGED_TASKS.pop(gid, None)
 
 
 def item_download_dir(identifier: str, title: str, media_type: str) -> Path:
@@ -170,9 +291,10 @@ def index():
     return FileResponse(STATIC_DIR / "index.html")
 
 
-def ia_client() -> httpx.AsyncClient:
+def ia_client(authenticated: bool = False) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         headers={"User-Agent": "ArchiveStream/1.0 (self-hosted media catalog)"},
+        cookies=get_ia_cookies() if authenticated else {},
         timeout=25,
         follow_redirects=True,
     )
@@ -275,7 +397,7 @@ async def item_details(identifier: str, kind: str = "all"):
         raise HTTPException(400, "Invalid media category")
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,200}", identifier):
         raise HTTPException(400, "Invalid Internet Archive identifier")
-    async with ia_client() as client:
+    async with ia_client(authenticated=True) as client:
         try:
             response = await client.get(IA_METADATA + quote(identifier, safe=""))
             response.raise_for_status()
@@ -285,13 +407,13 @@ async def item_details(identifier: str, kind: str = "all"):
     metadata = data.get("metadata") or {}
     rights_reason = str(metadata.get("rights") or metadata.get("licenseurl") or metadata.get("license_url") or "No rights statement supplied")
     item_title = str(metadata.get("title") or identifier)
-    extensions = AUDIOBOOK_EXTENSIONS if kind == "audiobooks" else VIDEO_EXTENSIONS
+    extensions = SUPPORTED_EXTENSIONS
     files = []
     for f in data.get("files", []):
         name = str(f.get("name") or "")
         if Path(name).suffix.lower() not in extensions:
             continue
-        if f.get("private") == "true" or f.get("source") == "metadata":
+        if f.get("private") in {"true", True} or f.get("source") == "metadata":
             continue
         size = f.get("size")
         try:
@@ -345,7 +467,7 @@ def get_library():
                 try:
                     if not path.is_file() or path.is_symlink():
                         continue
-                    if path.suffix.lower() not in VIDEO_EXTENSIONS | AUDIOBOOK_EXTENSIONS:
+                    if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
                         continue
                     stat = path.stat()
                     if stat.st_size <= 0:
@@ -392,12 +514,12 @@ async def queue_download(request: Request):
             raise HTTPException(502, f"Could not verify archive item: {exc}")
     metadata = data.get("metadata") or {}
 
-    allowed_extensions = AUDIOBOOK_EXTENSIONS if media_type == "audiobook" else VIDEO_EXTENSIONS
+    allowed_extensions = SUPPORTED_EXTENSIONS
     match = next(
         (f for f in data.get("files", [])
          if f.get("name") == filename
          and Path(filename).suffix.lower() in allowed_extensions
-         and f.get("private") != "true"
+         and f.get("private") not in {"true", True}
          and f.get("source") != "metadata"),
         None,
     )
@@ -408,13 +530,23 @@ async def queue_download(request: Request):
     out_name = clean_title(Path(filename).name, identifier)
     target_dir = item_download_dir(identifier, title, media_type)
     target_dir.mkdir(parents=True, exist_ok=True)
-    gid = aria2("addUri", [[url], {
-        "dir": str(target_dir),
-        "out": out_name,
-        "continue": "true",
-        "auto-file-renaming": "true",
-        "allow-overwrite": "false",
-    }])
+    session_cookies = get_ia_cookies()
+    if session_cookies:
+        gid = secrets.token_hex(8)
+        target_path = target_dir / out_name
+        with db() as con:
+            con.execute(
+                "INSERT INTO managed_downloads(gid, identifier, title, filename, target_path, status) VALUES(?,?,?,?,?,'queued')",
+                (gid, identifier, title, out_name, str(target_path)),
+            )
+        MANAGED_TASKS[gid] = asyncio.create_task(
+            authenticated_archive_download(gid, url, target_path, session_cookies)
+        )
+    else:
+        gid = aria2("addUri", [[url], {
+            "dir": str(target_dir), "out": out_name, "continue": "true",
+            "auto-file-renaming": "true", "allow-overwrite": "false",
+        }])
     with db() as con:
         con.execute(
             "INSERT OR REPLACE INTO downloads(gid, identifier, title, filename) VALUES(?,?,?,?)",
@@ -456,6 +588,17 @@ def get_queue():
             "speed": int(task.get("downloadSpeed") or 0),
             "error": task.get("errorMessage") or "",
         })
+    with db() as con:
+        managed = con.execute("SELECT * FROM managed_downloads ORDER BY created_at DESC").fetchall()
+    for task in managed:
+        total = int(task["total"] or 0)
+        done = int(task["completed"] or 0)
+        items.append({
+            "gid": task["gid"], "title": task["title"], "filename": task["filename"],
+            "status": task["status"], "total": total, "completed": done,
+            "progress": round(done * 100 / total, 1) if total else 0,
+            "speed": 0, "error": task["error"] or "",
+        })
     return {"items": items}
 
 
@@ -471,6 +614,19 @@ def resume(gid: str):
 
 @app.delete("/api/queue/{gid}")
 def remove(gid: str):
+    with db() as con:
+        managed = con.execute("SELECT target_path FROM managed_downloads WHERE gid=?", (gid,)).fetchone()
+    if managed:
+        task = MANAGED_TASKS.get(gid)
+        if task:
+            task.cancel()
+        try:
+            Path(managed["target_path"]).unlink(missing_ok=True)
+        except OSError:
+            pass
+        with db() as con:
+            con.execute("DELETE FROM managed_downloads WHERE gid=?", (gid,))
+        return {"result": "removed"}
     try:
         result = aria2("remove", [gid])
     except HTTPException:
@@ -478,6 +634,40 @@ def remove(gid: str):
     with db() as con:
         con.execute("DELETE FROM downloads WHERE gid=?", (gid,))
     return {"result": result}
+
+
+@app.get("/api/ia-session")
+def ia_session_status():
+    with db() as con:
+        row = con.execute("SELECT updated_at FROM ia_session WHERE id=1").fetchone()
+    return {"connected": bool(row), "updated_at": row["updated_at"] if row else None}
+
+
+@app.post("/api/ia-session")
+async def import_ia_session(request: Request):
+    raw = await request.body()
+    if not raw or len(raw) > 65536:
+        raise HTTPException(400, "Upload a Netscape-format cookie file smaller than 64 KB")
+    try:
+        contents = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(400, "Cookie file must be UTF-8 text")
+    cookies = parse_netscape_cookies(contents)
+    encrypted = cookie_cipher().encrypt(json.dumps(cookies).encode("utf-8"))
+    with db() as con:
+        con.execute(
+            "INSERT INTO ia_session(id, encrypted_cookies, updated_at) VALUES(1,?,CURRENT_TIMESTAMP) "
+            "ON CONFLICT(id) DO UPDATE SET encrypted_cookies=excluded.encrypted_cookies, updated_at=CURRENT_TIMESTAMP",
+            (encrypted,),
+        )
+    return {"connected": True, "message": "Internet Archive session imported"}
+
+
+@app.delete("/api/ia-session")
+def remove_ia_session():
+    with db() as con:
+        con.execute("DELETE FROM ia_session WHERE id=1")
+    return {"connected": False, "message": "Internet Archive session removed"}
 
 
 @app.get("/api/health")
