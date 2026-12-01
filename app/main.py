@@ -36,7 +36,10 @@ AUDIOBOOK_EXTENSIONS = {".mp3", ".m4a", ".m4b", ".ogg", ".opus", ".flac", ".wav"
 DOCUMENT_EXTENSIONS = {".pdf", ".epub", ".mobi", ".azw", ".azw3", ".djvu", ".txt", ".rtf", ".doc", ".docx", ".odt", ".xls", ".xlsx", ".ppt", ".pptx", ".ods", ".odp", ".csv", ".srt", ".vtt", ".ass", ".ssa", ".sub", ".idx", ".cbz", ".cbr"}
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".tif", ".tiff", ".bmp"}
 ARCHIVE_EXTENSIONS = {".zip", ".7z", ".tar", ".gz", ".bz2", ".xz"}
-SUPPORTED_EXTENSIONS = VIDEO_EXTENSIONS | AUDIOBOOK_EXTENSIONS | DOCUMENT_EXTENSIONS | IMAGE_EXTENSIONS | ARCHIVE_EXTENSIONS
+DISK_IMAGE_EXTENSIONS = {".iso", ".img", ".bin", ".cue"}
+MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | AUDIOBOOK_EXTENSIONS | IMAGE_EXTENSIONS
+NON_MEDIA_EXTENSIONS = DOCUMENT_EXTENSIONS | ARCHIVE_EXTENSIONS | DISK_IMAGE_EXTENSIONS
+SUPPORTED_EXTENSIONS = MEDIA_EXTENSIONS | NON_MEDIA_EXTENSIONS
 MANAGED_TASKS: dict[str, asyncio.Task] = {}
 
 # Video extensions that ArchiveStream will offer when Internet Archive lists
@@ -326,6 +329,7 @@ async def search(
     language: str = "eng",
     tag: str = "",
     exclude_games: bool = True,
+    non_media_only: bool = False,
 ):
     q = q.strip()[:160]
     tag = tag.strip()[:100]
@@ -338,8 +342,11 @@ async def search(
     if language not in allowed_languages:
         raise HTTPException(400, "Unsupported language filter")
 
-    query = "mediatype:audio" if kind == "audiobooks" else "mediatype:movies"
-    if kind == "audiobooks":
+    query = "mediatype:software" if non_media_only else ("mediatype:audio" if kind == "audiobooks" else "mediatype:movies")
+    if non_media_only:
+        # Software records commonly contain disk images, installers, and other non-media files.
+        pass
+    elif kind == "audiobooks":
         query += ' AND (collection:audio_bookspoetry OR collection:librivoxaudio OR subject:audiobook)'
     elif kind == "tv":
         query += ' AND (subject:"Television" OR subject:"TV" OR title:series)'
@@ -410,7 +417,7 @@ async def search(
 
 
 @app.get("/api/item/{identifier}")
-async def item_details(identifier: str, kind: str = "all"):
+async def item_details(identifier: str, kind: str = "all", non_media_only: bool = False):
     if kind not in {"all", "movies", "tv", "audiobooks"}:
         raise HTTPException(400, "Invalid media category")
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,200}", identifier):
@@ -425,7 +432,7 @@ async def item_details(identifier: str, kind: str = "all"):
     metadata = data.get("metadata") or {}
     rights_reason = str(metadata.get("rights") or metadata.get("licenseurl") or metadata.get("license_url") or "No rights statement supplied")
     item_title = str(metadata.get("title") or identifier)
-    extensions = SUPPORTED_EXTENSIONS
+    extensions = NON_MEDIA_EXTENSIONS if non_media_only else SUPPORTED_EXTENSIONS
     files = []
     for f in data.get("files", []):
         name = str(f.get("name") or "")
