@@ -4,9 +4,9 @@ A self-hosted catalog for discovering Internet Archive videos and audiobooks, in
 
 ## File availability and rights information
 
-- ArchiveStream offers supported public files listed in an Internet Archive item's metadata, including video, audio/audiobook, ebooks and documents, images, comic-book archives, and common compressed archives.
+- ArchiveStream combines supported files from an Internet Archive item's metadata API with direct file links visible in its `/download/<identifier>` directory listing. This can surface files shown in the directory index even when they are missing from the metadata file array. It lists direct files (not subdirectory contents), including video, audio/audiobook, ebooks and documents, images, comic-book archives, and common compressed archives.
 - Audiobook search includes Internet Archive's audiobook collections and records labeled with audiobook subjects.
-- The app re-fetches an item's metadata on the server before queueing a file and verifies that the exact filename is still listed, is not marked private, and has a supported, non-executable file extension.
+- The app re-fetches an item's metadata and directory listing on the server before queueing a file, verifies that the exact filename is present in one of those sources, and enforces a supported, non-executable file extension. Files marked private or as metadata in the metadata API are excluded.
 - Rights metadata is displayed as information only; missing or unrecognized rights metadata does not disable a listed file.
 - Supported formats include common video (MP4, MKV, WebM, AVI, MOV), audio (MP3, M4A, M4B, FLAC, WAV, OGG), documents and ebooks (PDF, EPUB, MOBI, DOCX, XLSX, PPTX, TXT), images, subtitles, comic archives (CBZ/CBR), and compressed archives (ZIP, 7Z, TAR, GZ), and disk images (ISO, IMG). Executables and installer packages are not offered.
 - A file may still fail at the download host if Internet Archive restricts access or the item changes after it is listed. Check the original item record and applicable rights before downloading or reusing content.
