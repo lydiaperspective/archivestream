@@ -8,8 +8,9 @@ import sqlite3
 import secrets
 import time
 from pathlib import Path
+from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import quote, unquote, urljoin, urlparse
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -209,6 +210,58 @@ async def authenticated_archive_download(gid: str, url: str, target: Path, cooki
             con.execute("UPDATE managed_downloads SET status='error', error=? WHERE gid=?", (str(exc)[:500], gid))
     finally:
         MANAGED_TASKS.pop(gid, None)
+
+
+
+class ArchiveDirectoryParser(HTMLParser):
+    """Extract direct file links from an Internet Archive /download/ directory index."""
+    def __init__(self) -> None:
+        super().__init__()
+        self.names: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "a":
+            return
+        href = dict(attrs).get("href") or ""
+        parsed = urlparse(href)
+        path = parsed.path.rstrip("/")
+        if not path or "/" in path:
+            return
+        name = unquote(path)
+        if name in {".", ".."} or name.startswith("?"):
+            return
+        self.names.add(name)
+
+
+async def archive_item_files(identifier: str, metadata_data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Merge metadata API files with direct files visible in the item's download directory."""
+    entries: dict[str, dict[str, Any]] = {}
+    for entry in metadata_data.get("files", []):
+        name = str(entry.get("name") or "")
+        if name:
+            entries[name] = dict(entry)
+    # The public directory index can expose files that are absent from a partial
+    # metadata response. It is supplemental; metadata remains the source of
+    # format, size, privacy, and source fields when available.
+    try:
+        async with httpx.AsyncClient(
+            headers={"User-Agent": "ArchiveStream/1.0 (self-hosted media catalog)"},
+            timeout=25,
+            follow_redirects=True,
+        ) as directory_client:
+            response = await directory_client.get(
+                f"https://archive.org/download/{quote(identifier, safe='')}"
+            )
+            response.raise_for_status()
+            if "text/html" in response.headers.get("content-type", "").lower():
+                parser = ArchiveDirectoryParser()
+                parser.feed(response.text)
+                for name in parser.names:
+                    entries.setdefault(name, {"name": name, "format": Path(name).suffix.upper().lstrip(".")})
+    except (httpx.HTTPError, ValueError):
+        # Metadata API results remain usable if the directory index is unavailable.
+        pass
+    return list(entries.values())
 
 
 def item_download_dir(identifier: str, title: str, media_type: str) -> Path:
@@ -442,6 +495,7 @@ async def item_details(identifier: str, kind: str = "all", non_media_only: bool 
             response = await client.get(IA_METADATA + quote(identifier, safe=""))
             response.raise_for_status()
             data = response.json()
+            archive_files = await archive_item_files(identifier, data)
         except Exception as exc:
             raise HTTPException(502, f"Could not retrieve item metadata: {exc}")
     metadata = data.get("metadata") or {}
@@ -449,7 +503,7 @@ async def item_details(identifier: str, kind: str = "all", non_media_only: bool 
     item_title = str(metadata.get("title") or identifier)
     extensions = NON_MEDIA_EXTENSIONS if non_media_only else SUPPORTED_EXTENSIONS
     files = []
-    for f in data.get("files", []):
+    for f in archive_files:
         name = str(f.get("name") or "")
         if Path(name).suffix.lower() not in extensions:
             continue
@@ -550,13 +604,14 @@ async def queue_download(request: Request):
             response = await client.get(IA_METADATA + quote(identifier, safe=""))
             response.raise_for_status()
             data = response.json()
+            archive_files = await archive_item_files(identifier, data)
         except Exception as exc:
             raise HTTPException(502, f"Could not verify archive item: {exc}")
     metadata = data.get("metadata") or {}
 
     allowed_extensions = SUPPORTED_EXTENSIONS
     match = next(
-        (f for f in data.get("files", [])
+        (f for f in archive_files
          if f.get("name") == filename
          and Path(filename).suffix.lower() in allowed_extensions
          and f.get("private") not in {"true", True}
