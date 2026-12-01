@@ -64,8 +64,8 @@ async function showItem(id) {
           <a class="hero-link" href="${esc(item.details)}" target="_blank" rel="noreferrer">View archive record ↗</a>
         </div>
       </div>
-      <div class="rights-note"><strong>Rights information:</strong> ${esc(item.rights)}. This is informational; listed public media files can be queued for download.</div>
-      <div class="download-category"><label for="media-type">Save this source as</label><select id="media-type"><option value="movie">Movie → Movies</option><option value="tv">TV show → Shows</option><option value="files">Other files → Files</option>${kind === "audiobooks" ? '<option value="audiobook" selected>Audiobook → Audiobooks</option>' : ""}</select></div>
+      <div class="rights-note"><strong>Rights information:</strong> ${esc(item.rights)}. This is informational; listed files can be queued for download.</div>
+      <div class="download-category"><label for="media-type">Save this source as</label><select id="media-type"><option value="movie">Movie → Movies</option><option value="tv">TV show → Shows</option><option value="files" ${nonMediaOnly ? "selected" : ""}>Other files → Files</option>${kind === "audiobooks" ? '<option value="audiobook" selected>Audiobook → Audiobooks</option>' : ""}</select></div>
       <h3>Available files</h3><div class="file-list">${files}</div>`;
   } catch(e) { $("#detail-content").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
