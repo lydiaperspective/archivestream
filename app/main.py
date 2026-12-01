@@ -33,7 +33,7 @@ ARIA2_RPC = "http://127.0.0.1:6800/jsonrpc"
 
 VIDEO_EXTENSIONS = {".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".mpeg", ".mpg", ".ogv", ".wmv", ".3gp", ".ts", ".m2ts", ".mts", ".vob", ".flv"}
 AUDIOBOOK_EXTENSIONS = {".mp3", ".m4a", ".m4b", ".ogg", ".opus", ".flac", ".wav", ".aac", ".wma", ".aiff", ".alac", ".ape"}
-DOCUMENT_EXTENSIONS = {".pdf", ".epub", ".mobi", ".azw", ".azw3", ".djvu", ".txt", ".rtf", ".doc", ".docx", ".odt", ".cbz", ".cbr"}
+DOCUMENT_EXTENSIONS = {".pdf", ".epub", ".mobi", ".azw", ".azw3", ".djvu", ".txt", ".rtf", ".doc", ".docx", ".odt", ".xls", ".xlsx", ".ppt", ".pptx", ".ods", ".odp", ".csv", ".srt", ".vtt", ".ass", ".ssa", ".sub", ".idx", ".cbz", ".cbr"}
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".tif", ".tiff", ".bmp"}
 ARCHIVE_EXTENSIONS = {".zip", ".7z", ".tar", ".gz", ".bz2", ".xz"}
 SUPPORTED_EXTENSIONS = VIDEO_EXTENSIONS | AUDIOBOOK_EXTENSIONS | DOCUMENT_EXTENSIONS | IMAGE_EXTENSIONS | ARCHIVE_EXTENSIONS
@@ -124,7 +124,7 @@ def parse_netscape_cookies(contents: str) -> dict[str, str]:
             continue
         if line.startswith("#HttpOnly_"):
             line = line[len("#HttpOnly_"):]
-        parts = line.split("\\t")
+        parts = line.split("\t")
         if len(parts) != 7:
             continue
         domain, _subdomains, path, secure, expiry, name, value = parts
@@ -170,6 +170,9 @@ async def authenticated_archive_download(gid: str, url: str, target: Path, cooki
                 break
             else:
                 raise RuntimeError("Too many redirects while downloading")
+            if "text/html" in response.headers.get("content-type", "").lower():
+                await response.aclose()
+                raise RuntimeError("Internet Archive returned a login or access page; the session may have expired or the item may be restricted")
             total = int(response.headers.get("content-length") or 0)
             with db() as con:
                 con.execute("UPDATE managed_downloads SET total=?, status='downloading' WHERE gid=?", (total, gid))
@@ -209,6 +212,7 @@ def downloaded_file(identifier: str, filename: str, title: str) -> bool:
         MEDIA_ROOT / "TV" / f"{clean_title(title, identifier)[:140]} [{identifier[:100]}]" / output_name,
         item_download_dir(identifier, title, "movie") / output_name,
         item_download_dir(identifier, title, "audiobook") / output_name,
+        item_download_dir(identifier, title, "files") / output_name,
         DOWNLOAD_DIR / output_name,
         DOWNLOAD_DIR / f"{clean_title(title, identifier)} [{identifier[:100]}]" / output_name,
     )
@@ -506,7 +510,7 @@ async def queue_download(request: Request):
 
     # Re-fetch metadata server-side and verify the requested file is still listed
     # as a supported public media file. Rights metadata is informational, not an availability gate.
-    async with ia_client() as client:
+    async with ia_client(authenticated=True) as client:
         try:
             response = await client.get(IA_METADATA + quote(identifier, safe=""))
             response.raise_for_status()
