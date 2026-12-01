@@ -35,7 +35,8 @@ async function search(reset=true) {
     const language = $("#language-filter").value;
     const tag = $("#tag-filter").value.trim();
     const excludeGames = $("#exclude-games").checked;
-    const params = new URLSearchParams({q: currentQuery, kind, page, language, tag, exclude_games: String(excludeGames), non_media_only: String(nonMediaOnly)});
+    const excludeMediaFiles = $("#exclude-media-files").checked;
+    const params = new URLSearchParams({q: currentQuery, kind, page, language, tag, exclude_games: String(excludeGames), non_media_only: String(nonMediaOnly), exclude_media_files: String(excludeMediaFiles)});
     const data = await api(`/api/search?${params.toString()}`);
     total = data.total || 0;
     $("#results").insertAdjacentHTML("beforeend", data.results.map(card).join(""));
@@ -165,7 +166,7 @@ document.querySelectorAll(".kind").forEach(b=>b.addEventListener("click",()=>{
   kind=b.dataset.kind; document.querySelectorAll(".kind").forEach(x=>x.classList.toggle("active",x===b)); search();
 }));
 $("#search-form").addEventListener("submit",e=>{e.preventDefault();currentQuery=$("#search-input").value.trim();search();});
-["#language-filter", "#tag-filter", "#exclude-games", "#non-media-only"].forEach(selector => {
+["#language-filter", "#tag-filter", "#exclude-games", "#non-media-only", "#exclude-media-files"].forEach(selector => {
   const control = $(selector);
   control.addEventListener(control.tagName === "INPUT" && control.type === "search" ? "change" : "change", () => search());
 });
@@ -175,6 +176,7 @@ $("#clear-filters").addEventListener("click", () => {
   $("#tag-filter").value = "";
   $("#exclude-games").checked = true;
   $("#non-media-only").checked = false;
+  $("#exclude-media-files").checked = false;
   search();
 });
 $("#load-more").addEventListener("click",()=>{page++;search(false);});
