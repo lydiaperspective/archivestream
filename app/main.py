@@ -225,9 +225,9 @@ class ArchiveDirectoryParser(HTMLParser):
         href = dict(attrs).get("href") or ""
         parsed = urlparse(href)
         path = parsed.path.rstrip("/")
-        if not path or "/" in path:
+        if not path:
             return
-        name = unquote(path)
+        name = unquote(path.rsplit("/", 1)[-1])
         if name in {".", ".."} or name.startswith("?"):
             return
         self.names.add(name)
