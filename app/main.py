@@ -627,17 +627,19 @@ def resume(gid: str):
 @app.delete("/api/queue/{gid}")
 def remove(gid: str):
     with db() as con:
-        managed = con.execute("SELECT target_path FROM managed_downloads WHERE gid=?", (gid,)).fetchone()
+        managed = con.execute("SELECT target_path, status FROM managed_downloads WHERE gid=?", (gid,)).fetchone()
     if managed:
         task = MANAGED_TASKS.get(gid)
         if task:
             task.cancel()
-        try:
-            Path(managed["target_path"]).unlink(missing_ok=True)
-        except OSError:
-            pass
+        if managed["status"] != "complete":
+            try:
+                Path(managed["target_path"]).unlink(missing_ok=True)
+            except OSError:
+                pass
         with db() as con:
             con.execute("DELETE FROM managed_downloads WHERE gid=?", (gid,))
+            con.execute("DELETE FROM downloads WHERE gid=?", (gid,))
         return {"result": "removed"}
     try:
         result = aria2("remove", [gid])
