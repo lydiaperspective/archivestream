@@ -88,6 +88,12 @@ def init_db() -> None:
             total INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0,
             error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
+        interrupted = con.execute("SELECT target_path FROM managed_downloads WHERE status IN ('queued','downloading')").fetchall()
+        for row in interrupted:
+            try:
+                Path(row["target_path"]).unlink(missing_ok=True)
+            except OSError:
+                pass
         con.execute("UPDATE managed_downloads SET status='interrupted', error='The app restarted during this transfer' WHERE status IN ('queued','downloading')")
 
 
