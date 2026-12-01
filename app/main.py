@@ -88,6 +88,7 @@ def init_db() -> None:
             total INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0,
             error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
+        con.execute("UPDATE managed_downloads SET status='interrupted', error='The app restarted during this transfer' WHERE status IN ('queued','downloading')")
 
 
 def cookie_cipher() -> Fernet:
@@ -191,6 +192,10 @@ async def authenticated_archive_download(gid: str, url: str, target: Path, cooki
         target.unlink(missing_ok=True)
         raise
     except Exception as exc:
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
         with db() as con:
             con.execute("UPDATE managed_downloads SET status='error', error=? WHERE gid=?", (str(exc)[:500], gid))
     finally:
@@ -539,6 +544,8 @@ async def queue_download(request: Request):
     if session_cookies:
         gid = secrets.token_hex(8)
         target_path = target_dir / out_name
+        if target_path.exists() and target_path.stat().st_size > 0:
+            raise HTTPException(409, "This file is already present in the selected media folder")
         with db() as con:
             con.execute(
                 "INSERT INTO managed_downloads(gid, identifier, title, filename, target_path, status) VALUES(?,?,?,?,?,'queued')",
