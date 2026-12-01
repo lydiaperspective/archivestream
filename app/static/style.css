@@ -30,3 +30,11 @@
 .search-filters .exclude-games input{accent-color:var(--accent);width:16px;height:16px}
 .search-filters .secondary-btn{padding:10px 14px;min-height:39px}
 @media(max-width:700px){.search-filters{align-items:stretch;flex-direction:column}.search-filters>label,.search-filters .tag-filter{width:100%}.search-filters select,.search-filters input[type=search]{width:100%}.search-filters .exclude-games{justify-content:flex-start}}
+
+.settings-panel{max-width:720px;margin:28px 0;padding:24px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.settings-panel h2{font:600 21px "Space Grotesk";margin:0 0 12px}
+.cookie-upload-label{display:block;margin:22px 0 8px;font-size:13px;font-weight:700}
+#ia-cookie-file{display:block;width:100%;padding:12px;background:#22252e;border:1px solid var(--line);border-radius:8px;color:var(--text)}
+.settings-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.settings-note{max-width:650px;color:var(--muted);font-size:12px;line-height:1.65;margin-top:18px}
+@media(max-width:700px){.settings-panel{padding:18px}.settings-actions>*{flex:1}}

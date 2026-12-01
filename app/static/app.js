@@ -52,7 +52,7 @@ async function showItem(id) {
     const files = item.files.length ? item.files.map(f => `
       <div class="file-row"><div><strong>${f.downloaded ? '<span class="download-check" title="Already downloaded">✓</span> ' : ''}${esc(f.name)}</strong><small>${esc(f.format)} · ${f.size ? (f.size/1073741824).toFixed(2)+' GB' : 'Size unavailable'}${f.downloaded ? ' · Downloaded' : ''}</small></div>
       ${f.downloaded ? '<span class="downloaded-label">✓ Downloaded</span>' : `<button class="primary-btn add-file" data-name="${esc(f.name)}" data-id="${esc(id)}">Add to queue</button>`}
-      </div>`).join("") : `<div class="empty">No supported media files were found for this item.</div>`;
+      </div>`).join("") : `<div class="empty">No supported files were found for this item.</div>`;
     $("#detail-content").innerHTML = `
       <div class="detail-head">
         <img src="${esc(item.image)}" alt="" onerror="this.style.visibility='hidden'">
@@ -63,15 +63,15 @@ async function showItem(id) {
         </div>
       </div>
       <div class="rights-note"><strong>Rights information:</strong> ${esc(item.rights)}. This is informational; listed public media files can be queued for download.</div>
-      <div class="download-category"><label for="media-type">Save this source as</label><select id="media-type"><option value="movie">Movie → Movies</option><option value="tv">TV show → Shows</option>${kind === "audiobooks" ? '<option value="audiobook" selected>Audiobook → Audiobooks</option>' : ""}</select></div>
-      <h3>Available ${kind === "audiobooks" ? "audiobook files" : "video files"}</h3><div class="file-list">${files}</div>`;
+      <div class="download-category"><label for="media-type">Save this source as</label><select id="media-type"><option value="movie">Movie → Movies</option><option value="tv">TV show → Shows</option><option value="files">Other files → Files</option>${kind === "audiobooks" ? '<option value="audiobook" selected>Audiobook → Audiobooks</option>' : ""}</select></div>
+      <h3>Available files</h3><div class="file-list">${files}</div>`;
   } catch(e) { $("#detail-content").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 async function loadQueue() {
   try {
     const data = await api("/api/queue");
     const items = data.items || [];
-    $("#queue-count").textContent = items.filter(x=>x.status==="active"||x.status==="waiting").length;
+    $("#queue-count").textContent = items.filter(x=>["active","waiting","queued","downloading"].includes(x.status)).length;
     if (!items.length) { $("#queue-list").innerHTML = `<div class="empty">Your download queue is empty.</div>`; return; }
     $("#queue-list").innerHTML = items.map(item => `
       <article class="queue-item">
@@ -121,11 +121,44 @@ function view(name) {
   $("#discover-view").classList.toggle("hidden", name!=="discover");
   $("#queue-view").classList.toggle("hidden", name!=="queue");
   $("#library-view").classList.toggle("hidden", name!=="library");
+  $("#settings-view").classList.toggle("hidden", name!=="settings");
   document.querySelectorAll(".nav-btn").forEach(b=>b.classList.toggle("active", b.dataset.view===name));
   if (name==="queue") loadQueue();
   if (name==="library") loadLibrary();
+  if (name==="settings") loadIaSession();
 }
 document.querySelectorAll(".nav-btn").forEach(b=>b.addEventListener("click",()=>view(b.dataset.view)));
+
+async function loadIaSession() {
+  try {
+    const data = await api("/api/ia-session");
+    $("#ia-session-status").textContent = data.connected
+      ? `Connected · imported ${new Date(data.updated_at + "Z").toLocaleString()}`
+      : "Not connected";
+    $("#ia-cookie-remove").disabled = !data.connected;
+  } catch(e) { $("#ia-session-status").textContent = e.message; }
+}
+$("#ia-cookie-import").addEventListener("click", async () => {
+  const file = $("#ia-cookie-file").files[0];
+  if (!file) { toast("Choose a Netscape cookie file first"); return; }
+  if (file.size > 65536) { toast("Cookie file must be smaller than 64 KB"); return; }
+  const button = $("#ia-cookie-import");
+  button.disabled = true; button.textContent = "Importing…";
+  try {
+    await api("/api/ia-session", {method:"POST", headers:{"Content-Type":"text/plain; charset=utf-8"}, body:await file.text()});
+    $("#ia-cookie-file").value = "";
+    toast("Internet Archive session imported");
+    await loadIaSession();
+  } catch(e) { toast(e.message); }
+  finally { button.disabled = false; button.textContent = "Import session"; }
+});
+$("#ia-cookie-remove").addEventListener("click", async () => {
+  try {
+    await api("/api/ia-session", {method:"DELETE"});
+    toast("Internet Archive session removed");
+    await loadIaSession();
+  } catch(e) { toast(e.message); }
+});
 document.querySelectorAll(".kind").forEach(b=>b.addEventListener("click",()=>{
   kind=b.dataset.kind; document.querySelectorAll(".kind").forEach(x=>x.classList.toggle("active",x===b)); search();
 }));
